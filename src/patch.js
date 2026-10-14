@@ -11,6 +11,48 @@ import { STATS_SUMMARY } from "./config.js";
 const piEntryUrl = import.meta.resolve("@earendil-works/pi-coding-agent");
 const piDistDir = path.dirname(fileURLToPath(piEntryUrl));
 
+// Same constant as pi's core/source-info.js BUILTIN_PATH_PREFIX.
+const BUILTIN_PATH_PREFIX = "builtin:";
+
+/**
+ * Port of pi's omitReplacedExtensions() (resource-loader.js, added in
+ * pi 0.99): leave out replaceable extensions (the built-in codemode,
+ * tool-search, and mcp extensions) that share a tool, command, or flag
+ * name with another extension, and record a warning for replaced
+ * `builtin:<name>` extensions. Without this, a third-party MCP/codemode
+ * extension would double-load alongside the built-in one.
+ */
+function omitReplacedBuiltinExtensions(extensions, warnings) {
+	const names = (extension) => [
+		...[...extension.tools.keys()].map((name) => `tool:${name}`),
+		...[...extension.commands.keys()].map((name) => `command:${name}`),
+		...[...extension.flags.keys()].map((name) => `flag:${name}`),
+	];
+	const taken = new Map(
+		extensions
+			.filter((extension) => !extension.replaceable)
+			.flatMap((extension) => names(extension).map((name) => [name, extension])),
+	);
+	return extensions.filter((extension) => {
+		if (!extension.replaceable) return true;
+		const replacement = names(extension)
+			.map((name) => ({ name, extension: taken.get(name) }))
+			.find((value) => value.extension !== undefined);
+		if (!replacement) return true;
+		if (extension.path.startsWith(BUILTIN_PATH_PREFIX)) {
+			const builtinName = extension.path.slice(BUILTIN_PATH_PREFIX.length);
+			const [kind, rawName] = replacement.name.split(":", 2);
+			const registeredName =
+				kind === "command" ? `/${rawName}` : kind === "flag" ? `--${rawName}` : rawName;
+			warnings?.push({
+				path: extension.path,
+				warning: `Extension ${replacement.extension.path} registers ${kind} \`${registeredName}\`, so built-in extension \`${builtinName}\` was not loaded. To use \`${builtinName}\`, run \`pi config\` and make sure it is enabled under Built-in extensions, then disable or remove the existing extension. We recommend only having one or the other loaded at a time.`,
+			});
+		}
+		return false;
+	});
+}
+
 /**
  * Replicate pi's cli.js bootstrap: process.title, env, warning suppression,
  * and HTTP dispatcher configuration.
@@ -41,7 +83,7 @@ export async function applyPatch() {
 		const loaderUrl = pathToFileURL(
 			path.join(piDistDir, "core/extensions/loader.js"),
 		).href;
-		const { loadExtensionsCached, createExtensionRuntime } = await import(
+		const { loadExtensionsCached, createExtensionRuntime, loadExtensionFromFactory } = await import(
 			loaderUrl
 		);
 
@@ -88,12 +130,25 @@ export async function applyPatch() {
 			// --- Optimized path: targeted parallel loading ---
 			// I/O-bound extensions (e.g. pi-lean-ctx MCP handshake) run in
 			// background while CPU-bound extensions load serially.
+			//
+			// pi >= 0.99 passes enabled built-in extensions as `builtin:<name>`
+			// paths inside extensionPaths (e.g. builtin:mcp, builtin:codemode).
+			// loadExtensionsCached treats every path as a file, so built-ins
+			// must be loaded from the loader's registry instead — mirroring
+			// DefaultResourceLoader.loadExtensionPaths() — or they all fail
+			// with "Cannot find module .../builtin:<name>".
+			const builtinPaths = extensionPaths.filter(
+				(p) => typeof p === "string" && p.startsWith(BUILTIN_PATH_PREFIX),
+			);
+			const normalPaths = extensionPaths.filter(
+				(p) => !(typeof p === "string" && p.startsWith(BUILTIN_PATH_PREFIX)),
+			);
 			const t0 = performance.now();
 
 			let extensionsResult;
 			try {
 				extensionsResult = await targetedLoadExtensions(
-					extensionPaths,
+					normalPaths,
 					this.cwd,
 					this.eventBus,
 					loadExtensionsCached,
@@ -107,14 +162,55 @@ export async function applyPatch() {
 			}
 
 			const elapsed = performance.now() - t0;
-			recordTiming(extensionPaths.length, elapsed);
+			recordTiming(normalPaths.length, elapsed);
 
-			// Inline extension factories (same as original)
+			// Built-in extensions (registry-backed, same runtime as normal paths)
+			for (const p of builtinPaths) {
+				const builtin = this.builtinExtensions?.get(
+					p.slice(BUILTIN_PATH_PREFIX.length),
+				);
+				if (!builtin) {
+					extensionsResult.errors.push({
+						path: p,
+						error: `Unknown built-in extension: ${p}`,
+					});
+					continue;
+				}
+				try {
+					const extension = await loadExtensionFromFactory(
+						builtin.factory,
+						this.cwd,
+						this.eventBus,
+						extensionsResult.runtime,
+						p,
+					);
+					extension.hidden = true;
+					extension.replaceable = builtin.replaceable === true;
+					extensionsResult.extensions.push(extension);
+				} catch (error) {
+					extensionsResult.errors.push({
+						path: p,
+						error: error instanceof Error ? error.message : "failed to load extension",
+					});
+				}
+			}
+
+			// Inline extension factories (same as original; kept last, matching
+			// the original's orderedExtensions → inline append order)
 			const inlineExtensions = await this.loadExtensionFactories(
 				extensionsResult.runtime,
 			);
 			extensionsResult.extensions.push(...inlineExtensions.extensions);
 			extensionsResult.errors.push(...inlineExtensions.errors);
+
+			// Same-name replacement semantics (see omitReplacedBuiltinExtensions
+			// above; upstream applies it after inline extensions are appended)
+			const replacementWarnings = [];
+			extensionsResult.extensions = omitReplacedBuiltinExtensions(
+				extensionsResult.extensions,
+				replacementWarnings,
+			);
+			extensionsResult.warnings = [...replacementWarnings];
 
 			// Conflict diagnostics (same as original)
 			this.addExtensionConflictDiagnostics(extensionsResult);
