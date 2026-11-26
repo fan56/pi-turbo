@@ -1,3 +1,6 @@
 node_modules/
 *.log
 .rpiv/
+
+# local verification/proof artifacts — never commit, never upload
+.proof/
