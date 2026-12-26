@@ -178,3 +178,7 @@ pi-turbo 是一个轻量包装器，在运行时打两个 monkey-patch：
 
 - Node.js >= 22.19.0
 - pi (`@earendil-works/pi-coding-agent`) >= 0.50.0
+
+## 许可证
+
+本项目基于 [Apache 2.0-NC 许可证](./LICENSE) 发布（标识：LicenseRef-Apache-2.0-NC；NC 指 No Claude，不是 Non-Commercial）。该许可证为 source-available 许可，不是 OSI 认可的开源许可证。许可证文本取自 [try-works/apachenc](https://github.com/try-works/apachenc)，仅删去了其中可选的自动化代理提示段。Copyright 2026 fan56。

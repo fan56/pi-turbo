@@ -16,9 +16,10 @@
     "bin",
     "src",
     "install.sh",
-    "uninstall.sh"
+    "uninstall.sh",
+    "LICENSE"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fan56/pi-turbo.git"
