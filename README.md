@@ -192,3 +192,7 @@ Both patches are fail-safe: any error falls back to pi's original behavior.
 
 - Node.js >= 22.19.0
 - pi (`@earendil-works/pi-coding-agent`) >= 0.50.0
+
+## License
+
+Licensed under the [Apache 2.0-NC License](./LICENSE) (identifier: LicenseRef-Apache-2.0-NC; NC = No Claude, not Non-Commercial). Source-available, not OSI-approved open source. The license text comes from [try-works/apachenc](https://github.com/try-works/apachenc) with its optional automated-agent notice removed. Copyright 2026 fan56.
